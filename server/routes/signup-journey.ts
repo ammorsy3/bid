@@ -40,7 +40,7 @@ import {
   type OnboardingDraft,
 } from "@shared/signup";
 import { issuePhoneCode, checkPhoneCode, PhoneOtpError, PHONE_CODE_TTL_MS, RESEND_AFTER_MS } from "../lib/phone-otp";
-import { getSmsSender, mayRevealDevCode, signInSmsText } from "../lib/otp-sender";
+import { getSmsSender, mayRevealDevCode, devSmsChoiceFrom } from "../lib/otp-sender";
 import { enrichFromWebsite, EnrichError, writeDescription } from "../lib/company-enrich";
 import { ObjectStorageService } from "../objectStorage";
 import { sendVerificationOTP } from "../email";
@@ -198,17 +198,17 @@ export function registerSignupJourneyRoutes(app: Express, { authenticateToken, g
         }
       }
 
-      const sender = getSmsSender();
+      const sender = getSmsSender(devSmsChoiceFrom(req.headers["x-dev-sms"]));
       if (!sender) return res.status(503).json({ code: "SMS_NOT_CONFIGURED", message: "Sign-in by SMS is not available yet." });
 
       const code = await issuePhoneCode(phone);
-      await sender.send(phone, signInSmsText(code, lang(req.body?.language) || "ar"));
+      await sender.sendCode(phone, code, lang(req.body?.language) || "ar");
       res.json({
         sent: true,
         phone,
         expiresInSeconds: PHONE_CODE_TTL_MS / 1000,
         resendInSeconds: RESEND_AFTER_MS / 1000,
-        ...(mayRevealDevCode() ? { devCode: code } : {}),
+        ...(mayRevealDevCode(sender) ? { devCode: code } : {}),
       });
     } catch (err) {
       if (err instanceof PhoneOtpError) return sendOtpError(res, err);
@@ -353,7 +353,8 @@ export function registerSignupJourneyRoutes(app: Express, { authenticateToken, g
 
       // Local development prints the code instead of emailing it, so test
       // sign-ups never send mail to made-up addresses (DEV_SEND_EMAIL=1 sends).
-      if (process.env.NODE_ENV === "development" && process.env.DEV_SEND_EMAIL !== "1") {
+      const printedToLog = process.env.NODE_ENV === "development" && process.env.DEV_SEND_EMAIL !== "1";
+      if (printedToLog) {
         console.log(`[email:dev] code for ${email}: ${code}`);
       } else {
         await sendVerificationOTP({ email, otp: code, recipientName: user.name || "", language });
@@ -363,7 +364,7 @@ export function registerSignupJourneyRoutes(app: Express, { authenticateToken, g
         email,
         expiresInSeconds: EMAIL_CODE_TTL_MS / 1000,
         resendInSeconds: 60,
-        ...(mayRevealDevCode() ? { devCode: code } : {}),
+        ...(printedToLog ? { devCode: code } : {}),
       });
     } catch (err) {
       console.error("[onboarding] email send failed:", err);

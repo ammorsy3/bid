@@ -6,6 +6,18 @@
 import { ApiError } from "./queryClient";
 import { useAuthStore, type User, type Company } from "./auth";
 
+// Local development only: does a phone code go out as a real SMS, or show up
+// on screen as a dev code? Kept per browser; the server ignores the header
+// unless it runs with NODE_ENV=development. Production builds drop all of this.
+export type DevSmsChoice = "real" | "dev";
+const DEV_SMS_KEY = "bid.dev.smsDelivery";
+export function getDevSmsChoice(): DevSmsChoice {
+  try { return localStorage.getItem(DEV_SMS_KEY) === "dev" ? "dev" : "real"; } catch { return "real"; }
+}
+export function setDevSmsChoice(choice: DevSmsChoice) {
+  try { localStorage.setItem(DEV_SMS_KEY, choice); } catch { /* private window: stays "real" */ }
+}
+
 export async function journeyRequest<T = any>(
   method: "GET" | "POST" | "PUT",
   url: string,
@@ -16,6 +28,7 @@ export async function journeyRequest<T = any>(
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const token = opts.auth !== false ? localStorage.getItem("token") : null;
   if (token) headers["Authorization"] = `Bearer ${token}`;
+  if (import.meta.env.DEV) headers["X-Dev-Sms"] = getDevSmsChoice();
   const res = await fetch(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
   const text = await res.text();
   let data: any = null;

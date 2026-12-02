@@ -14,7 +14,7 @@ import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { Loader2 } from "lucide-react";
 import { CodeInput } from "./CodeInput";
-import { mmss, journeyErrorKey } from "@/lib/journey-api";
+import { mmss, journeyErrorKey, getDevSmsChoice, setDevSmsChoice, type DevSmsChoice } from "@/lib/journey-api";
 
 export type JourneyStep = 1 | 2 | 3 | 4;
 const STEP_KEYS: Record<JourneyStep, string> = {
@@ -83,7 +83,38 @@ export function JourneyFrame({ step, children, wide }: { step?: JourneyStep; chi
         <div className="flex flex-1 flex-col sm:-mx-2 sm:min-h-0 sm:overflow-y-auto sm:px-2">{children}</div>
       </main>
       </div>
+      {import.meta.env.DEV && <DevSmsSwitch />}
     </div>
+  );
+}
+
+/**
+ * Local development only (never in a production build): pick whether phone
+ * codes arrive as a real SMS through Authentica or appear on screen as a dev
+ * code. Developer tool, so English only and outside the copy rules.
+ */
+function DevSmsSwitch() {
+  const [choice, setChoice] = useState<DevSmsChoice>(getDevSmsChoice);
+  const flip = () => {
+    const next: DevSmsChoice = choice === "real" ? "dev" : "real";
+    setDevSmsChoice(next);
+    setChoice(next);
+  };
+  return (
+    <button
+      type="button"
+      dir="ltr"
+      onClick={flip}
+      data-testid="dev-sms-switch"
+      title="Development only. Applies to the next code you send."
+      className="fixed bottom-3 left-3 z-50 flex items-center gap-2 rounded-full border border-dashed border-[#1A1613]/30 bg-white/90 px-3 py-1.5 font-mono text-[11px] text-[#1A1613] shadow-sm backdrop-blur hover:bg-white"
+    >
+      <span className="rounded bg-[#1A1613] px-1.5 py-0.5 text-[10px] font-bold text-white">DEV</span>
+      <span>SMS code:</span>
+      <span className={cn("font-bold", choice === "real" ? "text-[#FE3C01]" : "text-muted-foreground")}>
+        {choice === "real" ? "real text" : "show on screen"}
+      </span>
+    </button>
   );
 }
 

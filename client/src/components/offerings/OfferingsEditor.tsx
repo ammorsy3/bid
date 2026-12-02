@@ -56,6 +56,14 @@ interface Props {
   onSaved?: (state: OfferingsResponse, completedRegistration: boolean) => void;
   /** Extra actions beside the save button (e.g. onboarding's requester-only link). */
   footerExtra?: ReactNode;
+  /** Hide the intro paragraph and status line, for a page that has its own
+   *  heading (the sign-up journey's step 4). */
+  hideIntro?: boolean;
+  /** "tree" (default): sectors as nested dropdowns. "picker": the sign-up
+   *  journey's simpler layout — search first, sector tiles, one screen of
+   *  tickable groups per sector, and a tray of chosen groups. Same draft, same
+   *  saving; only the screen differs. */
+  layout?: "tree" | "picker";
 }
 
 // ── Tri-state checkbox (mixed = some listed items ticked) ─────────────────────
@@ -154,8 +162,8 @@ function GroupCard({ group, cat, draft, editable, justAdded, breadcrumb, highlig
           <h4 id={headingId} className="font-semibold text-sm leading-snug break-words">{label(group, language)}</h4>
           <p className="text-xs text-muted-foreground mt-0.5">
             {t(TYPE_KEYS[group.type] ?? "offerings.typeService")}
-            {g && listed.length > 0 && <> · <span data-testid="group-count">{t("offerings.countOf", { n: ticked, total: listed.length })}</span></>}
-            {g && g.declared && <> · {listed.length > 0 ? t("offerings.unlistedIncluded") : t("offerings.declaredBadge")}</>}
+            {g && listed.length > 0 && <>{language === "ar" ? "، " : ", "}<span data-testid="group-count">{t("offerings.countOf", { n: ticked, total: listed.length })}</span></>}
+            {g && g.declared && <>{language === "ar" ? "، " : ", "}{listed.length > 0 ? t("offerings.unlistedIncluded") : t("offerings.declaredBadge")}</>}
           </p>
         </div>
         {editable && (g ? (
@@ -235,8 +243,191 @@ function GroupCard({ group, cat, draft, editable, justAdded, breadcrumb, highlig
   );
 }
 
+// ── Picker layout (sign-up journey) ───────────────────────────────────────────
+// Screen by screen, like phone Settings: sectors, then a sector's
+// specializations, then a specialization's groups as tick rows, with a back
+// arrow on each screen. Search on the first screen jumps straight to groups. Ticking a row adds
+// the whole group (all its listed items, or a declaration when it lists none),
+// exactly as "Add" does in the tree; "Details" opens the item checkboxes.
+
+function PickerView(p: {
+  cat: LoadedCatalogue; draft: OfferingDraft; editable: boolean;
+  query: string; setQuery: (q: string) => void;
+  resultGroups: { group: CatalogueGroup; highlight: Set<string> }[];
+  sectors: LoadedCatalogue["idx"]["catalogue"]["sectors"];
+  specsOf: (sid: string) => LoadedCatalogue["idx"]["catalogue"]["specializations"];
+  groupsOf: (fid: string) => CatalogueGroup[];
+  sectorCount: (id: string) => number; specCount: (id: string) => number;
+  pickSector: string | null; setPickSector: (id: string | null) => void;
+  pickSpec: string | null; setPickSpec: (id: string | null) => void;
+  openDetails: Set<string>; setOpenDetails: (s: Set<string>) => void;
+  onChange: (next: OfferingDraft, opts?: { added?: string }) => void; onRemove: (groupId: string) => void;
+  selected: string[];
+}) {
+  const { t, language } = useI18n();
+  const { cat, draft, editable } = p;
+  const sep = language === "ar" ? "، " : ", ";
+
+  const toggleGroup = (g: CatalogueGroup) => {
+    if (!editable) return;
+    if (groupState(draft, g.id)) p.onRemove(g.id);
+    else p.onChange(addGroup(draft, g.id, cat.idx));
+  };
+  const toggleDetails = (id: string) => {
+    const n = new Set(p.openDetails); n.has(id) ? n.delete(id) : n.add(id); p.setOpenDetails(n);
+  };
+
+  const row = (g: CatalogueGroup, opts: { crumb?: string; highlight?: Set<string> } = {}) => {
+    const st = groupState(draft, g.id);
+    const listed = cat.idx.activeItems(g.id);
+    const ticked = st ? listed.filter((i) => st.itemIds.includes(i.id)).length : 0;
+    const open = !!st && listed.length > 0 && p.openDetails.has(g.id);
+    const hl = opts.highlight && opts.highlight.size > 0 ? listed.filter((i) => opts.highlight!.has(i.id)).map((i) => label(i, language)) : [];
+    return (
+      <li key={g.id} className="border-b border-border last:border-b-0" data-testid={`pick-group-${g.id}`}>
+        <div className="flex items-start gap-3 py-2.5">
+          <button type="button" role="checkbox" aria-checked={!!st} disabled={!editable} onClick={() => toggleGroup(g)}
+            className="flex flex-1 min-w-0 items-start gap-3 text-start min-h-11 disabled:cursor-default" data-testid={`pick-toggle-${g.id}`}>
+            <span className={cn("mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] border-2 text-white",
+              st ? "border-[#FE3C01] bg-[#FE3C01]" : "border-foreground/35")} aria-hidden>
+              {st && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
+            </span>
+            <span className="min-w-0">
+              {opts.crumb && <span className="block text-xs text-muted-foreground break-words">{opts.crumb}</span>}
+              <span className="block text-sm leading-snug break-words">{label(g, language)}</span>
+              {hl.length > 0 && <span className="block text-xs text-muted-foreground break-words">{t("offerings.includesExamples")}: {hl.slice(0, 3).join(sep)}</span>}
+            </span>
+          </button>
+          {st && listed.length > 0 && (
+            <button type="button" onClick={() => toggleDetails(g.id)} aria-expanded={open}
+              className="shrink-0 min-h-11 px-1 text-xs font-medium text-[#FE3C01] underline-offset-2 hover:underline" data-testid={`pick-details-${g.id}`}>
+              {t("offerings.picker.details")} ({ticked}/{listed.length})
+            </button>
+          )}
+        </div>
+        {open && st && (
+          <ul className="mb-2 ms-8 rounded-lg bg-muted/50 px-3 py-1">
+            {listed.map((item) => (
+              <li key={item.id}>
+                <CheckRow id={`pk-${item.id}`} checked={st.itemIds.includes(item.id)} disabled={!editable}
+                  onChange={(v) => p.onChange(toggleItem(draft, g.id, item.id, v))} testId={`pick-item-${item.id}`}>
+                  {label(item, language)}
+                </CheckRow>
+              </li>
+            ))}
+            <li className="border-t border-border mt-1 pt-1">
+              <CheckRow id={`pk-${g.id}-declared`} checked={st.declared} disabled={!editable}
+                onChange={(v) => p.onChange(setDeclared(draft, g.id, v))}>
+                {t("offerings.notListedDeclaration")}
+              </CheckRow>
+            </li>
+          </ul>
+        )}
+      </li>
+    );
+  };
+
+  const sector = p.pickSector ? cat.idx.sectors.get(p.pickSector) : null;
+  const spec = sector && p.pickSpec ? cat.idx.specializations.get(p.pickSpec) : null;
+  const level: 0 | 1 | 2 = spec ? 2 : sector ? 1 : 0;
+  const goBack = () => (level === 2 ? p.setPickSpec(null) : p.setPickSector(null));
+
+  // Each new screen starts at its top, like moving between screens in phone Settings.
+  const screenRef = useRef<HTMLDivElement>(null);
+  const firstScreen = useRef(true);
+  useEffect(() => {
+    if (firstScreen.current) { firstScreen.current = false; return; }
+    screenRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [level, p.pickSector, p.pickSpec]);
+
+  const navRow = (id: string, title: string, n: number, onClick: () => void, testId: string) => (
+    <li key={id} className="border-b border-border last:border-b-0">
+      <button type="button" onClick={onClick} className="flex w-full min-h-12 items-center gap-3 px-3 py-3 text-start hover:bg-muted/60" data-testid={testId}>
+        <span className="flex-1 min-w-0 text-sm leading-snug break-words">{title}</span>
+        {n > 0 && <span className="shrink-0 rounded-full bg-[#FE3C01] px-2 py-0.5 text-[11px] font-semibold text-white" aria-label={t("offerings.groupsSelectedAria", { n })}>{n}</span>}
+        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden />
+      </button>
+    </li>
+  );
+
+  return (
+    <div ref={screenRef} className="scroll-mt-4 space-y-3" data-testid="offerings-picker">
+      {/* Tray: what is chosen, removable in one tap. */}
+      {p.selected.length > 0 && (
+        <div className="flex flex-wrap gap-1.5" aria-label={t("offerings.picker.yourChoices")} data-testid="pick-tray">
+          {p.selected.map((id) => {
+            const g = cat.idx.groups.get(id);
+            if (!g) return null;
+            return (
+              <span key={id} className="inline-flex max-w-full items-center gap-1 rounded-full bg-[#FE3C01]/10 ps-3 pe-1 py-1 text-xs text-[#9A2A06]">
+                <span className="truncate">{label(g, language)}</span>
+                {editable && (
+                  <button type="button" onClick={() => p.onRemove(id)} className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full hover:bg-[#FE3C01]/15"
+                    aria-label={t("offerings.removeGroupAria", { name: label(g, language) })} data-testid={`pick-chip-remove-${id}`}>
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </span>
+            );
+          })}
+        </div>
+      )}
+
+      {level === 0 && editable && (
+        <div className="relative">
+          <Search className="absolute top-1/2 -translate-y-1/2 start-3 h-4 w-4 text-muted-foreground pointer-events-none" />
+          <Input type="search" value={p.query} onChange={(e) => p.setQuery(e.target.value)}
+            placeholder={t("offerings.picker.searchPlaceholder")} aria-label={t("offerings.picker.searchPlaceholder")}
+            className="ps-9 min-h-11 text-base sm:text-sm" data-testid="input-offerings-search" />
+        </div>
+      )}
+
+      {level === 0 && p.query.trim() ? (
+        <div aria-live="polite" data-testid="search-results">
+          <p className="text-xs text-muted-foreground mb-1">
+            {p.resultGroups.length === 0 ? t("offerings.picker.noResults") : t("offerings.resultsCount", { n: p.resultGroups.length })}
+          </p>
+          <ul>
+            {p.resultGroups.map(({ group, highlight }) => {
+              const s = cat.idx.sectors.get(group.sectorId);
+              return row(group, { crumb: s ? label(s, language) : undefined, highlight });
+            })}
+          </ul>
+        </div>
+      ) : (
+        // One screen at a time: sectors, then a sector's specializations, then
+        // a specialization's groups. The key replays the slide-in on each move.
+        <div key={`${level}:${p.pickSector ?? ""}:${p.pickSpec ?? ""}`} className="journey-reveal" data-testid={`picker-screen-${level}`}>
+          {level === 0 ? (
+            <p className="mb-2 text-xs text-muted-foreground">{t("offerings.picker.browseHint")}</p>
+          ) : (
+            <div className="mb-2 flex items-start gap-2">
+              <button type="button" onClick={goBack}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border hover:bg-muted"
+                aria-label={t("offerings.picker.back")} data-testid="button-picker-back">
+                <ChevronRight className="h-4 w-4 ltr:rotate-180" aria-hidden />
+              </button>
+              <div className="min-w-0 pt-0.5">
+                {level === 2 && <p className="text-xs text-muted-foreground break-words">{label(sector!, language)}</p>}
+                <h3 className="text-[15px] font-semibold leading-snug break-words">{label(level === 2 ? spec! : sector!, language)}</h3>
+              </div>
+            </div>
+          )}
+          <ul className={cn("rounded-xl border border-border", level === 2 && "px-3")}>
+            {level === 0 && p.sectors.map((s) =>
+              navRow(s.id, label(s, language), p.sectorCount(s.id), () => { p.setPickSector(s.id); p.setPickSpec(null); }, `sector-row-${s.id}`))}
+            {level === 1 && p.specsOf(sector!.id).map((f) =>
+              navRow(f.id, label(f, language), p.specCount(f.id), () => p.setPickSpec(f.id), `spec-row-${f.id}`))}
+            {level === 2 && p.groupsOf(spec!.id).map((g) => row(g))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Editor ────────────────────────────────────────────────────────────────────
-export function OfferingsEditor({ companyId, mode, onSaved, footerExtra }: Props) {
+export function OfferingsEditor({ companyId, mode, onSaved, footerExtra, hideIntro, layout = "tree" }: Props) {
   const { t, language } = useI18n();
   const userId = useAuthStore((s) => s.user?.id ?? "");
   const queryClient = useQueryClient();
@@ -253,6 +444,11 @@ export function OfferingsEditor({ companyId, mode, onSaved, footerExtra }: Props
   const [openSectors, setOpenSectors] = useState<Set<string>>(new Set());
   const [openSpecs, setOpenSpecs] = useState<Set<string>>(new Set());
   const [justAdded, setJustAdded] = useState<Set<string>>(new Set());
+  // Picker layout: which sector / specialization screen is open,
+  // and which chosen groups have their item list open.
+  const [pickSector, setPickSector] = useState<string | null>(null);
+  const [pickSpec, setPickSpec] = useState<string | null>(null);
+  const [openDetails, setOpenDetails] = useState<Set<string>>(new Set());
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
   const [undo, setUndo] = useState<{ snapshot: Record<string, DraftGroup | undefined>; count: number } | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<{ ids: string[]; name: string } | null>(null);
@@ -441,10 +637,10 @@ export function OfferingsEditor({ companyId, mode, onSaved, footerExtra }: Props
     : t("offerings.statusLegacy");
 
   return (
-    <div className="space-y-4 pb-28" data-testid="offerings-editor">
+    <div className={cn("space-y-4", layout === "picker" ? "pb-1" : "pb-28")} data-testid="offerings-editor">
       <div className="space-y-2">
-        <p className="text-sm text-muted-foreground leading-relaxed">{t("offerings.intro")}</p>
-        <p className="text-xs font-medium rounded-md bg-muted px-3 py-2" data-testid="offerings-status" data-status={status}>{statusLine}</p>
+        {!hideIntro && <p className="text-sm text-muted-foreground leading-relaxed">{t("offerings.intro")}</p>}
+        {!hideIntro && <p className="text-xs font-medium rounded-md bg-muted px-3 py-2" data-testid="offerings-status" data-status={status}>{statusLine}</p>}
         {!canEdit && <p className="text-xs text-muted-foreground" role="note">{t("offerings.readOnlyNote")}</p>}
         {stale && canEdit && (
           <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-900/20 px-3 py-3 text-sm space-y-2" data-testid="stale-draft">
@@ -467,6 +663,17 @@ export function OfferingsEditor({ companyId, mode, onSaved, footerExtra }: Props
         )}
       </div>
 
+      {layout === "picker" ? (
+        <PickerView
+          cat={cat} draft={draft} editable={editable} query={query} setQuery={setQuery}
+          resultGroups={resultGroups} sectors={sectors} specsOf={specsOf} groupsOf={groupsOf}
+          sectorCount={sectorCount} specCount={specCount}
+          pickSector={pickSector} setPickSector={setPickSector} pickSpec={pickSpec} setPickSpec={setPickSpec}
+          openDetails={openDetails} setOpenDetails={setOpenDetails}
+          onChange={change} onRemove={(id) => removeWithUndo([id])} selected={selection.groups.map((g) => g.groupId)}
+        />
+      ) : (
+        <>
       {editable && (
         <div className="relative">
           <Search className="absolute top-1/2 -translate-y-1/2 start-3 h-4 w-4 text-muted-foreground pointer-events-none" />
@@ -483,7 +690,7 @@ export function OfferingsEditor({ companyId, mode, onSaved, footerExtra }: Props
         <div aria-live="polite" className="space-y-3" data-testid="search-results">
           <p className="text-xs text-muted-foreground">
             {hits.length === 0 ? t("offerings.noResults") : t("offerings.resultsCount", { n: resultGroups.length + navHits.length })}
-            {selection.groups.length > 0 && <> · {t("offerings.hiddenKept")}</>}
+            {selection.groups.length > 0 && <>{language === "ar" ? "، " : ", "}{t("offerings.hiddenKept")}</>}
           </p>
           {navHits.map((h) => {
             const rec = h.kind === "sector" ? cat.idx.sectors.get(h.id)! : cat.idx.specializations.get(h.id)!;
@@ -602,6 +809,9 @@ export function OfferingsEditor({ companyId, mode, onSaved, footerExtra }: Props
           </ul>
         )}
       </section>
+
+        </>
+      )}
 
       {status === "requester_only" && editable && (
         <CheckRow id="activate-vendor" checked={activateConfirmed} onChange={setActivateConfirmed} testId="checkbox-activate-vendor">

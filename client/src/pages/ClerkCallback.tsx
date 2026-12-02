@@ -19,7 +19,7 @@ type Failure = { title: string; description: string; noAccount?: boolean };
 function ClerkCallbackInner() {
   const { isLoaded: authLoaded, isSignedIn, getToken } = useAuth();
   const { isLoaded: signInLoaded, signIn } = useSignIn();
-  const { isLoaded: signUpLoaded, signUp } = useSignUp();
+  const { isLoaded: signUpLoaded, signUp, setActive } = useSignUp();
   const { toast } = useToast();
   const { t } = useI18n();
   const exchangedRef = useRef(false);
@@ -51,6 +51,32 @@ function ClerkCallbackInner() {
     }, 12000);
     return () => clearTimeout(timer);
   }, [isLoaded, isSignedIn, signIn]);
+
+  // One door for everyone: the buttons start a sign-IN, so a Google/LinkedIn/
+  // Slack account Bid has never seen comes back "transferable". Turn it into a
+  // sign-up (Clerk's documented transfer flow) instead of failing with
+  // "no account found".
+  const transferredRef = useRef(false);
+  useEffect(() => {
+    if (!isLoaded || isSignedIn || transferredRef.current || !signUp || !setActive) return;
+    const fv = signIn?.firstFactorVerification;
+    const transferable =
+      fv?.status === "transferable" ||
+      (fv?.status === "unverified" && fv?.error?.code === "external_account_not_found");
+    if (!transferable) return;
+    transferredRef.current = true;
+    setStatus("ssoCreatingAccount");
+    (async () => {
+      try {
+        const res = await signUp.create({ transfer: true });
+        if (res.status === "complete" && res.createdSessionId) {
+          await setActive({ session: res.createdSessionId });
+        }
+      } catch (err) {
+        console.error("[Clerk] Transfer to sign-up failed:", err);
+      }
+    })();
+  }, [isLoaded, isSignedIn, signIn, signUp, setActive]);
 
   // Handle pending sign-up (new user via OAuth signUp flow)
   useEffect(() => {

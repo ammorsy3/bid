@@ -8,7 +8,7 @@ import { attributionForSignup } from './attribution';
 // TYPE DEFINITIONS
 // ============================================================================
 
-interface User {
+export interface User {
   id: string;
   username: string;
   email: string;
@@ -23,6 +23,11 @@ interface User {
   language: 'en' | 'ar' | null;
   emailVerified: boolean;
   otpVerified: boolean;
+  /** Phone sign-in (0023): the verified number they sign in with, "+9665XXXXXXXX". */
+  loginPhone?: string | null;
+  phoneVerified?: boolean;
+  /** True for a phone sign-up that hasn't confirmed an email yet (email is then ""). */
+  needsEmail?: boolean;
 }
 
 interface CompanyProfile {
@@ -45,7 +50,7 @@ interface CompanyProfile {
   } | null;
 }
 
-interface Company {
+export interface Company {
   id: string;
   name: string;
   slug: string;

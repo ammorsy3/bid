@@ -50,6 +50,9 @@ function InAppBrowserNote() {
 interface ClerkSocialButtonsProps {
   mode?: "signin" | "signup";
   redirectPath?: string;
+  /** "door": the sign-in door's compact look (Google full width, LinkedIn and
+   *  Slack side by side, no divider of its own). Default: three stacked rows. */
+  layout?: "stack" | "door";
 }
 
 /**
@@ -69,7 +72,7 @@ export function ClerkSocialButtons(props: ClerkSocialButtonsProps) {
   return <ClerkSocialButtonsInner {...props} />;
 }
 
-function ClerkSocialButtonsInner({ mode = "signin", redirectPath = "/auth/clerk-callback" }: ClerkSocialButtonsProps) {
+function ClerkSocialButtonsInner({ mode = "signin", redirectPath = "/auth/clerk-callback", layout = "stack" }: ClerkSocialButtonsProps) {
   const { signIn, isLoaded: signInLoaded } = useSignIn();
   const { signUp, isLoaded: signUpLoaded } = useSignUp();
   const { isSignedIn } = useAuth();
@@ -133,6 +136,29 @@ function ClerkSocialButtonsInner({ mode = "signin", redirectPath = "/auth/clerk-
     oauth_linkedin_oidc: t('auth.connecting'),
     oauth_slack: t('auth.connecting'),
   };
+
+  if (layout === "door") {
+    const btn = "inline-flex h-12 w-full items-center justify-center gap-2.5 rounded-xl border-[1.5px] border-border bg-background text-[15px] font-semibold text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50";
+    return (
+      <div className="space-y-2.5">
+        <InAppBrowserNote />
+        <button type="button" onClick={() => handleOAuth("oauth_google")} disabled={!isLoaded || busy !== null} data-testid="button-clerk-google" className={btn}>
+          <SiGoogle className="h-4 w-4 text-[#4285F4]" aria-hidden="true" />
+          {busy === "oauth_google" ? busyLabels.oauth_google : labels.oauth_google}
+        </button>
+        <div className="grid grid-cols-2 gap-2.5">
+          <button type="button" onClick={() => handleOAuth("oauth_linkedin_oidc")} disabled={!isLoaded || busy !== null} data-testid="button-clerk-linkedin" className={btn}>
+            <SiLinkedin className="h-4 w-4 text-[#0A66C2]" aria-hidden="true" />
+            {busy === "oauth_linkedin_oidc" ? busyLabels.oauth_linkedin_oidc : "LinkedIn"}
+          </button>
+          <button type="button" onClick={() => handleOAuth("oauth_slack")} disabled={!isLoaded || busy !== null} data-testid="button-clerk-slack" className={btn}>
+            <SiSlack className="h-4 w-4 text-[#4A154B]" aria-hidden="true" />
+            {busy === "oauth_slack" ? busyLabels.oauth_slack : "Slack"}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-3">

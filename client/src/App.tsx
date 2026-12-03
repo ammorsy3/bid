@@ -17,15 +17,12 @@ import { withViewTransitionNav } from "@/lib/view-transition";
 import Dashboard from "@/pages/Dashboard";
 import DashboardGuard from "@/pages/DashboardGuard";
 import Login from "@/pages/login";
+import StartPage from "@/pages/auth/start";
+import OnboardingJourney from "@/pages/onboarding/journey";
 import Register from "@/pages/register";
 import ResetPassword from "@/pages/reset-password";
 import VerifyEmail from "@/pages/verify-email";
-import OnboardingChoice from "@/pages/onboarding/index";
-import AccountTypeChoice from "@/pages/onboarding/account-type";
 import CompanyBasics from "@/pages/onboarding/company-basics";
-import CompanyProfile from "@/pages/onboarding/company-profile";
-import InviteTeam from "@/pages/onboarding/invite-team";
-import CompanyDocuments from "@/pages/onboarding/company-documents";
 import IndividualBasics from "@/pages/onboarding/individual-basics";
 import TeamBasics from "@/pages/onboarding/team-basics";
 import TeamInviteOnboarding from "@/pages/onboarding/team-invite";
@@ -132,8 +129,8 @@ export default function App() {
               <Switch>
                 <Route path="/" component={Marketplace} />
                 <Route path="/invite/:id" component={TenderInviteLink} />
-                <Route path="/login" component={Login} />
-                <Route path="/signup" component={Register} />
+                <Route path="/login" component={StartPage} />
+                <Route path="/signup" component={StartPage} />
                 <Route path="/auth/clerk-callback" component={ClerkCallback} />
                 <Route path="/sso-callback" component={ClerkCallback} />
                 <Route path="/terms" component={Terms} />
@@ -163,8 +160,12 @@ export default function App() {
               <Route path="/" component={Landing} />
               <Route path="/pricing" component={Pricing} />
               <Route path="/contact-sales" component={ContactSales} />
-              <Route path="/login" component={Login} />
-              <Route path="/signup" component={Register} />
+              <Route path="/login" component={StartPage} />
+              <Route path="/signup" component={StartPage} />
+              {/* The old email-and-password forms, kept reachable by address only
+                  (no link points here) for accounts that have no phone yet. */}
+              <Route path="/login/email" component={Login} />
+              <Route path="/signup/email" component={Register} />
               <Route path="/join/:code" component={JoinByCode} />
               <Route path="/auth/clerk-callback" component={ClerkCallback} />
               <Route path="/sso-callback" component={ClerkCallback} />
@@ -174,12 +175,13 @@ export default function App() {
                   onboarding flow instead of a 404. */}
               <Route path="/company-onboarding"><Redirect to="/onboarding" /></Route>
               <Route path="/verify-email" component={VerifyEmail} />
-              <Route path="/onboarding" component={OnboardingChoice} />
-              <Route path="/onboarding/account-type" component={AccountTypeChoice} />
+              <Route path="/onboarding" component={OnboardingJourney} />
+              {/* Retired onboarding pages: old links land on the new journey. */}
+              <Route path="/onboarding/account-type"><Redirect to="/onboarding" /></Route>
+              <Route path="/onboarding/company-profile"><Redirect to="/onboarding" /></Route>
+              <Route path="/onboarding/company-documents"><Redirect to="/onboarding" /></Route>
+              <Route path="/onboarding/invite-team"><Redirect to="/onboarding" /></Route>
               <Route path="/onboarding/company-basics" component={CompanyBasics} />
-              <Route path="/onboarding/company-profile" component={CompanyProfile} />
-              <Route path="/onboarding/invite-team" component={InviteTeam} />
-              <Route path="/onboarding/company-documents" component={CompanyDocuments} />
               <Route path="/onboarding/individual-basics" component={IndividualBasics} />
               <Route path="/onboarding/individual-profile" component={IndividualProfileEditor} />
               <Route path="/onboarding/team-basics" component={TeamBasics} />

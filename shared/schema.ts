@@ -44,6 +44,17 @@ export const users = pgTable("users", {
   otpSendCount: integer("otp_send_count").default(0).notNull(),
   otpSendWindowStart: timestamp("otp_send_window_start"),
 
+  // Phone sign-in (0023). loginPhone is the verified number a person signs in
+  // with, always "+9665XXXXXXXX". It is separate from the free-text profile
+  // field phoneNumber above, which holds older, unverified and possibly
+  // duplicated values and so could never be unique.
+  loginPhone: text("login_phone").unique(),
+  phoneVerified: boolean("phone_verified").default(false).notNull(),
+  // What a person typed in the sign-up journey before their company exists
+  // (account type, website, CR...), so leaving and coming back resumes. Also
+  // holds pendingEmail between "send code" and "verify code".
+  onboardingDraft: jsonb("onboarding_draft"),
+
   // Last-seen tracking, updated (throttled) on authenticated requests. This
   // originally existed to drive the Discovery "active in last 30 days" cutoff;
   // Discovery is gone but the signal is still generally useful.
@@ -60,6 +71,21 @@ export const users = pgTable("users", {
 
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
+
+// One pending SMS sign-in code per phone number (0023). Keyed by the number,
+// not a user, because the person may not have an account yet. The code itself
+// is never stored, only its HMAC. A row is deleted once its code is used.
+export const phoneOtps = pgTable("phone_otps", {
+  phone: text("phone").primaryKey(),
+  codeHash: text("code_hash").notNull(),
+  expiresAt: timestamp("expires_at").notNull(),
+  failedAttempts: integer("failed_attempts").default(0).notNull(),
+  sendCount: integer("send_count").default(0).notNull(),
+  windowStart: timestamp("window_start").defaultNow().notNull(),
+  lastSentAt: timestamp("last_sent_at").defaultNow().notNull(),
+  lockedUntil: timestamp("locked_until"),
+});
+export type PhoneOtp = typeof phoneOtps.$inferSelect;
 
 // Companies - Central entity for all business operations
 export const companies = pgTable("companies", {
@@ -1726,12 +1752,14 @@ export const insertUserSchema = createInsertSchema(users).omit({
   createdAt: true,
 });
 
-export const registerUserSchema = insertUserSchema.omit({
-  isAdmin: true,
-  username: true,
-  emailVerified: true,
-  emailVerificationCode: true,
-  emailVerificationExpiry: true,
+// Only what the old password sign-up form sends. It used to omit a few fields
+// from the full user row instead, which left otpVerified (and every other
+// security column) settable by the caller: a crafted "otpVerified": true
+// skipped the emailed code. A whitelist can't leak a column added later.
+export const registerUserSchema = insertUserSchema.pick({
+  email: true,
+  name: true,
+  language: true,
 }).extend({
   password: z.string().min(8, "Password must be at least 8 characters"),
 });

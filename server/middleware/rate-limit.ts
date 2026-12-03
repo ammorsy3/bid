@@ -53,10 +53,22 @@ export const TIERS: Tier[] = [
       "/api/auth/send-otp",
       "/api/auth/verify-otp",
       "/api/auth/change-email",
+      "/api/auth/phone/",
+      "/api/onboarding/email/",
     ),
     by: "ip",
     capacity: 10,
     refillPerMinute: 5,
+  },
+  // Sign-up journey helpers that do outside work (fetching a website, AI, an
+  // upload). Per person, generous enough to retry a few times.
+  {
+    name: "onboarding-assist",
+    methods: ["POST"],
+    test: startsWithAny("/api/onboarding/enrich", "/api/onboarding/describe", "/api/onboarding/logo"),
+    by: "caller",
+    capacity: 10,
+    refillPerMinute: 4,
   },
 
   // 2. Join codes are 8 characters and grant workspace membership instantly,

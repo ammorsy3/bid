@@ -1084,3 +1084,16 @@ html[dir="rtl"] .docs-scope h2 {
 .admin-loading-bar {
   animation: admin-loading-slide 1.1s ease-in-out infinite;
 }
+
+/* Sign-up journey: each new field slides in under the last one
+   (components/auth/journey.tsx). */
+.journey-reveal {
+  animation: journey-rise 0.35s ease-out;
+}
+@keyframes journey-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .journey-reveal { animation: none; }
+}

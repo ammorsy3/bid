@@ -46,6 +46,8 @@ import { registerAdminPlanRoutes } from "./routes/admin-plans";
 import { registerTenderItemRoutes } from "./routes/tender-items";
 import { registerRfqPricingRoutes } from "./routes/rfq-pricing";
 import { registerOfferingRoutes } from "./routes/offerings";
+import { registerSignupJourneyRoutes, journeyLegalProblem, publicUser } from "./routes/signup-journey";
+import { isPlaceholderEmail, parseSocialHandle, socialUrl } from "@shared/signup";
 import { initialVendorStatus } from "./lib/offering-store";
 import { requireVendorRegistration } from "./lib/vendor-gate";
 import { verificationStore, type VerificationDetailsPatch } from "./lib/company-verification-store";
@@ -1230,21 +1232,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const userCompanies = await storage.getUserCompanies(user.id);
 
       res.json({
-        user: {
-          id: user.id,
-          username: user.username,
-          email: user.email,
-          name: user.name,
-          isAdmin: user.isAdmin,
-          profilePictureUrl: user.profilePictureUrl,
-          jobTitle: user.jobTitle,
-          timezone: user.timezone,
-          linkedinUrl: user.linkedinUrl,
-          phoneNumber: user.phoneNumber,
-          language: user.language || 'en',
-          emailVerified: user.emailVerified,
-          otpVerified: user.otpVerified,
-        },
+        user: publicUser(user),
         activeCompanyId: req.auth!.activeCompanyId,
         companies: userCompanies.map(uc => ({
           id: uc.company.id,
@@ -2120,8 +2108,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // later via PATCH /api/companies/:id/verify-info.
   app.post("/api/companies", authenticateToken, async (req: AuthRequest, res) => {
     try {
-      const { logoUrl, bio, websiteUrl, documents: rawDocuments, vendorIntent, ...rest } = req.body;
+      const { logoUrl, bio, websiteUrl, documents: rawDocuments, vendorIntent, socialLinks: rawSocialLinks, ...rest } = req.body;
+      if (rest.vatNumber === "" || rest.vatNumber === null) delete rest.vatNumber;
       const companyData = createCompanySchema.parse(rest);
+
+      // A phone sign-up holds a placeholder email until it confirms a real one;
+      // every notification goes by email, so no company without one.
+      const creator = await storage.getUser(req.auth!.userId);
+      if (!creator || isPlaceholderEmail(creator.email)) {
+        return res.status(403).json({ code: 'EMAIL_REQUIRED', message: "Confirm your email before creating a company." });
+      }
+      const legalProblem = journeyLegalProblem(companyData.crNumber, companyData.vatNumber);
+      if (legalProblem) {
+        return res.status(400).json({ code: legalProblem.code, field: legalProblem.field, message: legalProblem.code === 'INVALID_VAT' ? "VAT number must be 15 digits, starting and ending with 3." : "CR number must be exactly 10 digits." });
+      }
 
       // Vendor registration (BID-OFFERING-CLASSIFICATION). A company says whether
       // it offers services/products or only requests them; teams and individuals
@@ -2198,6 +2198,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Build social links from profile data
       const socialLinks: Record<string, string> = {};
       if (websiteUrl) socialLinks.website = websiteUrl;
+      // LinkedIn and X from the sign-up journey arrive as account names or
+      // pasted links; only a recognisable account is kept, stored as its link.
+      if (rawSocialLinks && typeof rawSocialLinks === 'object') {
+        const li = parseSocialHandle('linkedin', (rawSocialLinks as any).linkedin);
+        const x = parseSocialHandle('x', (rawSocialLinks as any).x);
+        if (li) socialLinks.linkedin = socialUrl('linkedin', li);
+        if (x) socialLinks.twitter = socialUrl('x', x);
+      }
 
       // Auto-generate a traction slug for individual accounts so their public
       // profile is immediately reachable (companies set their slug manually).
@@ -7093,6 +7101,7 @@ Respond with ONLY a JSON object. Example:
   registerTenderItemRoutes(app, { authenticateToken });
   registerRfqPricingRoutes(app, { authenticateToken, requireCompanyContext });
   registerOfferingRoutes(app, { authenticateToken, requireCompanyContext });
+  registerSignupJourneyRoutes(app, { authenticateToken, generateToken: generateToken as any, upload });
 
   // Deployment switches the client needs before sign-in (no secrets).
   app.get("/api/features", (_req, res) => {

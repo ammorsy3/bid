@@ -8,14 +8,14 @@ Built 2026-12-02 from the client-approved clickable demo
 1. **The door** (`/login` and `/signup`, `client/src/pages/auth/start.tsx`):
    - A mobile number with a fixed `+966`, then "أرسل رمز التحقق".
    - Under it, Google (full width), then LinkedIn and Slack side by side.
-   - There is no email button.
+   - Under those, **Continue with email**: an email field, then a 4-digit emailed code (no password). A known address signs in; a new one starts the journey.
 2. **Code screen** (`CodeStep` in `client/src/components/auth/journey.tsx`):
    - 4 digit boxes, a countdown, and resend after 60 seconds.
    - A known number goes straight to the dashboard. A new number starts the journey.
 3. **② حسابك** (`client/src/pages/onboarding/journey.tsx`, `AccountStep`). Fields appear one at a time:
    - account type;
    - name;
-   - then the contact they didn't sign in with: email for a phone sign-up, phone for Google, LinkedIn or Slack.
+   - then the contact they didn't sign in with: for a phone sign-up, an email (typed, then a code) **or** a Google/LinkedIn/Slack account, whose email is added to the phone account; for an email, Google, LinkedIn or Slack sign-up, a phone.
    - That contact then gets its own code.
 4. **③ شركتك**:
    - **Website**, then "جاري قراءة الموقع".
@@ -97,4 +97,6 @@ It runs after the company exists (`activeCompany` is set), and must call
 
 - **Retired:** `/onboarding/account-type`, `company-profile`, `company-documents` and `invite-team` were removed. Their addresses redirect to `/onboarding`.
 - **Still reachable by address only:** the email-and-password forms, at `/login/email` and `/signup/email`.
+- **Older accounts without a verified phone:** `/dashboard`, `/rfps`, `/proposals` and `/vendors` send them to `/onboarding`, which shows "Add your mobile number" (`AddPhoneStep`). After the code they go to the dashboard.
+- **Email door codes** reuse `phone_otps` under an `email:<address>` key (valid 10 minutes, same send and lock limits). Routes: `POST /api/auth/email/send` and `/verify`.
 - **Still served:** the join / add-workspace page, at `/onboarding?join=1` and `?addAccount=1`.

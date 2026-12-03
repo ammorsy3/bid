@@ -219,7 +219,7 @@ export async function recordVisit(params: {
 export async function attributeSignup(
   userId: string,
   payload: AttributionPayload | undefined | null,
-  signupMethod: "password" | "clerk" | "phone",
+  signupMethod: "password" | "clerk" | "phone" | "email",
 ): Promise<void> {
   if (!payload) return;
   try {

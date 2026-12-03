@@ -49,8 +49,11 @@ function secondsUntil(date: Date, now: Date): number {
   return Math.max(1, Math.ceil((date.getTime() - now.getTime()) / 1000));
 }
 
-/** Makes and stores a new code for this number and returns it, or throws a PhoneOtpError. */
-export async function issuePhoneCode(phone: string, now = new Date()): Promise<string> {
+/**
+ * Makes and stores a new code for this number and returns it, or throws a PhoneOtpError.
+ * The email sign-in door reuses this with an "email:<address>" key and a longer life.
+ */
+export async function issuePhoneCode(phone: string, now = new Date(), ttlMs = PHONE_CODE_TTL_MS): Promise<string> {
   const [row] = await db.select().from(phoneOtps).where(eq(phoneOtps.phone, phone));
 
   if (row?.lockedUntil && row.lockedUntil > now) {
@@ -71,7 +74,7 @@ export async function issuePhoneCode(phone: string, now = new Date()): Promise<s
   const values = {
     phone,
     codeHash: hashCode(phone, code),
-    expiresAt: new Date(now.getTime() + PHONE_CODE_TTL_MS),
+    expiresAt: new Date(now.getTime() + ttlMs),
     failedAttempts: 0,
     sendCount: sendCount + 1,
     windowStart: windowOpen ? row!.windowStart : now,

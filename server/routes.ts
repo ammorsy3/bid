@@ -46,7 +46,7 @@ import { registerAdminPlanRoutes } from "./routes/admin-plans";
 import { registerTenderItemRoutes } from "./routes/tender-items";
 import { registerRfqPricingRoutes } from "./routes/rfq-pricing";
 import { registerOfferingRoutes } from "./routes/offerings";
-import { registerSignupJourneyRoutes, journeyLegalProblem, publicUser } from "./routes/signup-journey";
+import { registerSignupJourneyRoutes, journeyLegalProblem, publicUser, linkSocialEmailToPhoneAccount } from "./routes/signup-journey";
 import { isPlaceholderEmail, parseSocialHandle, socialUrl } from "@shared/signup";
 import { initialVendorStatus } from "./lib/offering-store";
 import { requireVendorRegistration } from "./lib/vendor-gate";
@@ -596,6 +596,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
         || clerkUser.username
         || emailLower.split('@')[0];
 
+      // Step ② of the sign-up journey: someone who signed up by phone pressed
+      // Google/LinkedIn/Slack to give us their email. That email goes onto
+      // their phone account (or takes them to the older account that owns it)
+      // instead of starting a separate account.
+      if (req.body?.link === true) {
+        const bearer = req.headers["authorization"]?.split(" ")[1];
+        let linkUserId: string | null = null;
+        try {
+          linkUserId = bearer ? ((jwt.verify(bearer, JWT_SECRET) as any)?.userId ?? null) : null;
+        } catch { linkUserId = null; }
+        if (linkUserId) {
+          try {
+            const linked = await linkSocialEmailToPhoneAccount(linkUserId, emailLower, generateToken, clientLanguage);
+            if (linked) return res.json({ ...linked, isNewUser: false });
+          } catch (linkErr: any) {
+            if (linkErr?.code === "23505") return res.status(409).json({ code: "EMAIL_TAKEN", message: "This email was just used by another account." });
+            throw linkErr;
+          }
+        }
+      }
+
       // Case-insensitive so an account saved as "Ahmed@x.com" is found rather
       // than duplicated when its owner signs in with Google.
       let user = await storage.getUserByEmailInsensitive(emailLower);
@@ -669,6 +690,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
           language: clientLanguage || user.language || 'en',
           emailVerified: true,
           otpVerified: true,
+          // Read by the journey and DashboardGuard: no verified phone yet means
+          // they are asked for one before the dashboard.
+          loginPhone: user.loginPhone ?? null,
+          phoneVerified: !!user.phoneVerified,
+          needsEmail: false,
         },
         activeCompany: defaultCompany ? {
           id: defaultCompany.company.id,

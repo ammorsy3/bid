@@ -12,9 +12,21 @@ import { useForceLightMode } from "@/hooks/useForceLightMode";
 import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { takeReturnTo } from "@/lib/return-to";
+import { SOCIAL_LINK_KEY } from "@/components/ClerkSocialButtons";
 
 // Translation keys, so the message follows the language even after it shows.
-type Failure = { title: string; description: string; noAccount?: boolean };
+type Failure = { title: string; description: string; noAccount?: boolean; backTo?: string };
+
+/** True once per return from a step-② "link my Google/LinkedIn/Slack" button. */
+function takeLinkRequest(): boolean {
+  try {
+    const want = localStorage.getItem(SOCIAL_LINK_KEY) === "1";
+    localStorage.removeItem(SOCIAL_LINK_KEY);
+    return want && !!localStorage.getItem("token");
+  } catch {
+    return false;
+  }
+}
 
 function ClerkCallbackInner() {
   const { isLoaded: authLoaded, isSignedIn, getToken } = useAuth();
@@ -92,6 +104,7 @@ function ClerkCallbackInner() {
     if (!isLoaded || !isSignedIn || exchangedRef.current) return;
     exchangedRef.current = true;
 
+    let linking = false;
     (async () => {
       try {
         setStatus("ssoLinking");
@@ -99,9 +112,14 @@ function ClerkCallbackInner() {
         if (!clerkToken) throw new Error("No Clerk session token");
 
         const currentLanguage = localStorage.getItem("language");
+        linking = takeLinkRequest();
         const res = await fetch("/api/auth/clerk-exchange", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            // Linking: the phone account signed in here gets this email.
+            ...(linking ? { Authorization: `Bearer ${localStorage.getItem("token")}` } : {}),
+          },
           // attribution credits the influencer whose link first brought this
           // visitor in; the server ignores it for an existing account, so only
           // a genuinely new social sign-up is ever attributed. language works
@@ -111,6 +129,7 @@ function ClerkCallbackInner() {
             token: clerkToken,
             attribution: attributionForSignup(),
             language: currentLanguage === "ar" || currentLanguage === "en" ? currentLanguage : undefined,
+            ...(linking ? { link: true } : {}),
           }),
         });
         if (!res.ok) {
@@ -156,6 +175,15 @@ function ClerkCallbackInner() {
         window.location.assign(dest);
       } catch (err: any) {
         console.error("[Clerk] Exchange failed:", err);
+        if (linking) {
+          // Keep the phone sign-in: they go back to step ② and can type an email instead.
+          setFailure({
+            title: "auth.socialSignInFailed",
+            description: err?.status === 409 ? "journey.err.emailTaken" : "auth.ssoTryAgain",
+            backTo: "/onboarding",
+          });
+          return;
+        }
         localStorage.removeItem("token");
         localStorage.removeItem("auth-storage");
         useAuthStore.setState({
@@ -190,8 +218,8 @@ function ClerkCallbackInner() {
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{t(failure.description)}</p>
           <div className="mt-6 flex flex-col gap-3">
             <Button asChild className="w-full">
-              <Link href={failure.noAccount ? "/signup" : "/login"}>
-                {failure.noAccount ? t("auth.createAccount") : t("auth.backToLogin")}
+              <Link href={failure.backTo ?? (failure.noAccount ? "/signup" : "/login")}>
+                {failure.backTo ? t("journey.back") : failure.noAccount ? t("auth.createAccount") : t("auth.backToLogin")}
               </Link>
             </Button>
             {failure.noAccount && (

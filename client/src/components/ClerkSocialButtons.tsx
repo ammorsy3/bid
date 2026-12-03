@@ -53,7 +53,15 @@ interface ClerkSocialButtonsProps {
   /** "door": the sign-in door's compact look (Google full width, LinkedIn and
    *  Slack side by side, no divider of its own). Default: three stacked rows. */
   layout?: "stack" | "door";
+  /** Step ② for a phone sign-up: the social account's email is added to the
+   *  account already signed in, instead of signing in as someone else. */
+  link?: boolean;
+  /** Runs before leaving for Google/LinkedIn/Slack; return false to stay. */
+  beforeRedirect?: () => Promise<boolean>;
 }
+
+/** Read by ClerkCallback: the social sign-in that's coming back is a link, not a sign-in. */
+export const SOCIAL_LINK_KEY = "bid.socialLink";
 
 /**
  * When no Clerk key is configured, main.tsx renders the app *without* a
@@ -72,7 +80,7 @@ export function ClerkSocialButtons(props: ClerkSocialButtonsProps) {
   return <ClerkSocialButtonsInner {...props} />;
 }
 
-function ClerkSocialButtonsInner({ mode = "signin", redirectPath = "/auth/clerk-callback", layout = "stack" }: ClerkSocialButtonsProps) {
+function ClerkSocialButtonsInner({ mode = "signin", redirectPath = "/auth/clerk-callback", layout = "stack", link = false, beforeRedirect }: ClerkSocialButtonsProps) {
   const { signIn, isLoaded: signInLoaded } = useSignIn();
   const { signUp, isLoaded: signUpLoaded } = useSignUp();
   const { isSignedIn } = useAuth();
@@ -90,6 +98,11 @@ function ClerkSocialButtonsInner({ mode = "signin", redirectPath = "/auth/clerk-
     setBusy(strategy);
 
     try {
+      if (beforeRedirect && !(await beforeRedirect())) { setBusy(null); return; }
+      try {
+        if (link) localStorage.setItem(SOCIAL_LINK_KEY, "1");
+        else localStorage.removeItem(SOCIAL_LINK_KEY);
+      } catch { /* private window: links fall back to a plain sign-in */ }
       // Clear any existing Clerk session first so the user gets a fresh
       // OAuth flow and can pick a different account.
       if (isSignedIn) {

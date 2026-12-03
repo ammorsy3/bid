@@ -28,6 +28,7 @@ import {
   normalizeSaudiMobile, formatSaudiMobile, parseSocialHandle, isValidCr, isValidSaudiVat, toWesternDigits, type OnboardingDraft,
 } from "@shared/signup";
 import { OfferingsEditor } from "@/components/offerings/OfferingsEditor";
+import { ClerkSocialButtons } from "@/components/ClerkSocialButtons";
 import { RequesterOnlyButton } from "@/components/offerings/RequesterOnlyButton";
 import OnboardingChoice from "./index";
 
@@ -37,6 +38,7 @@ const INDIVIDUAL_COMING_SOON = true;
 type Phase =
   | { name: "loading" }
   | { name: "account" }
+  | { name: "addPhone" }
   | { name: "accountCode"; kind: "email" | "phone"; target: string; sent: CodeSent }
   | { name: "site" }
   | { name: "reading" }
@@ -46,7 +48,7 @@ type Phase =
   | { name: "welcome" };
 
 const stepOf: Record<Phase["name"], 2 | 3 | 4 | undefined> = {
-  loading: undefined, account: 2, accountCode: 2, site: 3, reading: 3, confirm: 3, legal: 3, offerings: 4, welcome: undefined,
+  loading: undefined, account: 2, addPhone: undefined, accountCode: 2, site: 3, reading: 3, confirm: 3, legal: 3, offerings: 4, welcome: undefined,
 };
 
 function useErrorText() {
@@ -81,6 +83,11 @@ function Journey() {
     if (!user.otpVerified) { setLocation("/verify-email"); return; }
     started.current = true;
     const wantOfferings = new URLSearchParams(window.location.search).get("step") === "offerings";
+    // An older account with a company but no verified phone: add one, then the dashboard.
+    if (activeCompany && !user.needsEmail && user.phoneVerified === false) {
+      setPhase({ name: "addPhone" });
+      return;
+    }
     if (activeCompany && !user.needsEmail) {
       setPhase(wantOfferings ? { name: "offerings" } : { name: "welcome" });
       if (!wantOfferings) setLocation("/dashboard");
@@ -111,7 +118,8 @@ function Journey() {
     return res;
   };
 
-  const step = stepOf[phase.name];
+  // An older account adding its phone isn't in the 4-step sign-up, so no step bar.
+  const step = activeCompany && phase.name === "accountCode" ? undefined : stepOf[phase.name];
   let body: ReactNode = null;
   switch (phase.name) {
     case "loading":
@@ -120,13 +128,17 @@ function Journey() {
     case "account":
       body = <AccountStep draft={draft} saveDraft={saveDraft} onCode={(p) => setPhase(p)} onDone={() => setPhase({ name: "site" })} />;
       break;
+    case "addPhone":
+      body = <AddPhoneStep onCode={(p) => setPhase(p)} />;
+      break;
     case "accountCode":
       body = (
         <AccountCode
           phase={phase}
-          onBack={() => setPhase({ name: "account" })}
+          onBack={() => setPhase(activeCompany && phase.kind === "phone" ? { name: "addPhone" } : { name: "account" })}
           onDone={(goDashboard) => {
-            if (goDashboard) { window.location.assign(localStorage.getItem("postOnboardingRedirect") || "/dashboard"); return; }
+            // Someone who already has a company (an older account adding its phone) is done.
+            if (goDashboard || useAuthStore.getState().activeCompany) { window.location.assign(localStorage.getItem("postOnboardingRedirect") || "/dashboard"); return; }
             if (new URLSearchParams(window.location.search).get("then") === "join") { setLocation("/onboarding?join=1"); return; }
             setPhase(draft.companyName ? { name: "confirm" } : { name: "site" });
           }}
@@ -293,6 +305,33 @@ function AccountStep({
           <input ref={contactRef} value={email} onChange={(e) => setEmail(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); advance(); } }} type="email" inputMode="email" autoComplete="email" dir="ltr" placeholder="name@company.sa" className={cn(inputClass, "font-mono text-left")} data-testid="input-email" />
         </Reveal>
       )}
+      {needsEmail && shown >= 3 && (
+        // Instead of typing an email: the Google/LinkedIn/Slack account's
+        // email is added to this phone account (ClerkCallback, link mode).
+        <div className="mt-4" data-testid="link-social-accounts">
+          <div className="mb-3 flex items-center gap-3 text-xs text-muted-foreground" aria-hidden="true">
+            <span className="h-px flex-1 bg-border" />
+            {t("journey.orConnectAccount")}
+            <span className="h-px flex-1 bg-border" />
+          </div>
+          <ClerkSocialButtons
+            mode="signin"
+            layout="door"
+            link
+            beforeRedirect={async () => {
+              setError(null);
+              if (name.trim().length < 2) { setError(t("journey.err.nameRequired")); return false; }
+              try {
+                await saveDraft({ accountType: type || "company" }, name.trim());
+                return true;
+              } catch (err) {
+                setError(errorText(err));
+                return false;
+              }
+            }}
+          />
+        </div>
+      )}
       {needsPhone && (
         <Reveal show={shown >= 3} label={t("journey.phoneLabel")}>
           <PhoneField value={phone} onChange={setPhone} onEnter={advance} />
@@ -337,6 +376,41 @@ function TypeCard({ selected, onClick, title, desc, disabled, badge, testId }: {
       <span className="text-[15px] font-bold text-foreground">{title}</span>
       <span className="text-xs leading-5 text-muted-foreground">{desc}</span>
     </button>
+  );
+}
+
+/** An older account with a company but no verified phone adds one before the dashboard. */
+function AddPhoneStep({ onCode }: { onCode: (p: Extract<Phase, { name: "accountCode" }>) => void }) {
+  const { t, language } = useI18n();
+  const errorText = useErrorText();
+  const [phone, setPhone] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async () => {
+    const normalized = normalizeSaudiMobile(phone);
+    if (!normalized) { setError(t("journey.err.invalidPhone")); return; }
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await journeyRequest<CodeSent & { phone: string }>("POST", "/api/auth/phone/send", { phone: normalized, language });
+      onCode({ name: "accountCode", kind: "phone", target: res.phone, sent: res });
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Heading sub={t("journey.addPhoneSub")}>{t("journey.addPhoneTitle")}</Heading>
+      <Reveal label={t("journey.phoneLabel")}>
+        <PhoneField value={phone} onChange={(v) => { setPhone(v); setError(null); }} autoFocus invalid={!!error} onEnter={submit} />
+      </Reveal>
+      <Footer>
+        <ErrorLine error={error} />
+        <PrimaryButton onClick={submit} busy={busy} testId="button-add-phone">{t("journey.sendCode")}</PrimaryButton>
+      </Footer>
+    </>
   );
 }
 

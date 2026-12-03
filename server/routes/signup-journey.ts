@@ -4,6 +4,10 @@
 //   POST /api/auth/phone/verify        check it: signs in, signs up, or (when
 //                                      already signed in) adds the number to
 //                                      the account
+//   POST /api/auth/email/send          email a 4-digit code (the door's
+//                                      "Continue with email")
+//   POST /api/auth/email/verify        check it: signs in, or signs up an
+//                                      account that still needs a phone
 //   GET  /api/onboarding/state         where this person is in the journey
 //   PUT  /api/onboarding/draft         save what they typed (and their name)
 //   POST /api/onboarding/email/send    email a code to the address they typed
@@ -14,9 +18,13 @@
 //   POST /api/onboarding/describe      write or rewrite the description (AI)
 //   POST /api/onboarding/logo          upload a logo before the company exists
 //
-// A person who signs up by phone gets an account at once, holding a
-// placeholder email (shared/signup.ts) until they confirm a real one. That
-// account cannot create a company until it has a real, verified email.
+// Every account ends up with both a verified phone and a verified email:
+//   - signed up by phone: step ② asks for an email (typed + code) or a
+//     Google/LinkedIn/Slack account. Until then it holds a placeholder email
+//     (shared/signup.ts) and cannot create a company.
+//   - signed up by email or Google/LinkedIn/Slack: step ② asks for a phone.
+//   - older accounts with no verified phone are sent to add one before the
+//     dashboard (client/src/pages/DashboardGuard.tsx).
 
 import type { Express, Response } from "express";
 import type multer from "multer";
@@ -141,6 +149,66 @@ function sendOtpError(res: Response, err: PhoneOtpError) {
 function draftOf(user: User): OnboardingDraft {
   const d = user.onboardingDraft;
   return d && typeof d === "object" && !Array.isArray(d) ? (d as OnboardingDraft) : {};
+}
+
+/**
+ * A phone-only account has just proved an email: a typed address plus its
+ * emailed code, or a Google/LinkedIn/Slack sign-in.
+ *   - The address already has an account (an older email-and-password one, or
+ *     a social one): the number moves there and they continue as that account
+ *     ("merged"). The phone-only account stays behind empty, with no number
+ *     and no company.
+ *   - Otherwise the address becomes this account's email ("verified").
+ */
+async function attachVerifiedEmail(
+  user: User,
+  email: string,
+  draft: OnboardingDraft,
+  cleared: Record<string, unknown> = {},
+): Promise<{ mode: "merged" | "verified"; user: User }> {
+  const owner = await storage.getUserByEmailInsensitive(email);
+  if (owner && owner.id !== user.id) {
+    const phone = user.loginPhone;
+    const merged = await db.transaction(async (tx) => {
+      await tx.update(users).set({ ...cleared, loginPhone: null, phoneVerified: false, onboardingDraft: draft } as any).where(eq(users.id, user.id));
+      const [o] = await tx.update(users).set({
+        ...(phone ? { loginPhone: phone, phoneVerified: true } : {}),
+        ...(owner.phoneNumber || !phone ? {} : { phoneNumber: formatSaudiMobile(phone) }),
+        emailVerified: true,
+        otpVerified: true,
+        // What they already chose in the journey carries over to the account.
+        onboardingDraft: { ...draftOf(owner), ...draft },
+      } as any).where(eq(users.id, owner.id)).returning();
+      return o;
+    });
+    return { mode: "merged", user: merged };
+  }
+  const updated = await storage.updateUser(user.id, {
+    ...cleared,
+    email: email.toLowerCase(),
+    emailVerified: true,
+    onboardingDraft: draft,
+  } as any);
+  return { mode: "verified", user: updated };
+}
+
+/**
+ * Google/LinkedIn/Slack pressed on step ② by someone who signed up by phone:
+ * their social email becomes the account's email (or takes them to the older
+ * account that owns it). Returns a fresh session, or null when this account
+ * already has a real email, so the caller signs in as usual.
+ */
+export async function linkSocialEmailToPhoneAccount(
+  userId: string,
+  email: string,
+  generateToken: Deps["generateToken"],
+  language?: "ar" | "en",
+) {
+  const user = await storage.getUser(userId);
+  if (!user || !isPlaceholderEmail(user.email)) return null;
+  const { pendingEmail: _unused, ...draft } = draftOf(user);
+  const linked = await attachVerifiedEmail(user, email, draft);
+  return { mode: linked.mode, ...(await sessionFor(linked.user, generateToken, language)) };
 }
 
 async function getUserByLoginPhone(phone: string): Promise<User | undefined> {
@@ -294,6 +362,93 @@ export function registerSignupJourneyRoutes(app: Express, { authenticateToken, g
     }
   });
 
+  // ------------------------------------------------------------------ email door
+  // "Continue with email" on the sign-in door. Codes live in phone_otps under
+  // an "email:<address>" key, so the same limits apply (once a minute, 5 per
+  // 15 minutes, 5 wrong tries lock it) without a new table.
+  const emailKey = (email: string) => `email:${email}`;
+  const readEmail = (v: unknown) => (typeof v === "string" ? v.trim().toLowerCase() : "");
+  const validEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 200 && !isPlaceholderEmail(email);
+
+  app.post("/api/auth/email/send", async (req: AuthRequest, res) => {
+    try {
+      const email = readEmail(req.body?.email);
+      if (!validEmail(email)) return res.status(400).json({ code: "INVALID_EMAIL", field: "email", message: "Enter a valid email address." });
+      const language = lang(req.body?.language) || "ar";
+      const code = await issuePhoneCode(emailKey(email), new Date(), EMAIL_CODE_TTL_MS);
+
+      // Local development prints the code instead of emailing it (DEV_SEND_EMAIL=1 sends).
+      const printedToLog = process.env.NODE_ENV === "development" && process.env.DEV_SEND_EMAIL !== "1";
+      if (printedToLog) {
+        console.log(`[email:dev] sign-in code for ${email}: ${code}`);
+      } else {
+        const known = await storage.getUserByEmailInsensitive(email);
+        await sendVerificationOTP({ email, otp: code, recipientName: known?.name || "", language });
+      }
+      res.json({
+        sent: true,
+        email,
+        expiresInSeconds: EMAIL_CODE_TTL_MS / 1000,
+        resendInSeconds: RESEND_AFTER_MS / 1000,
+        ...(printedToLog ? { devCode: code } : {}),
+      });
+    } catch (err) {
+      if (err instanceof PhoneOtpError) return sendOtpError(res, err);
+      console.error("[email-door] send failed:", err);
+      res.status(500).json({ code: "SEND_FAILED", message: "Could not send the code. Try again." });
+    }
+  });
+
+  app.post("/api/auth/email/verify", async (req: AuthRequest, res) => {
+    try {
+      const email = readEmail(req.body?.email);
+      const code = typeof req.body?.code === "string" ? toWesternDigits(req.body.code).trim() : "";
+      if (!validEmail(email) || !/^\d{4}$/.test(code)) return res.status(400).json({ code: "WRONG_CODE", message: "WRONG_CODE" });
+      const language = lang(req.body?.language);
+
+      await checkPhoneCode(emailKey(email), code);
+
+      // A known address: sign in. The emailed code is the sign-in factor.
+      const existing = await storage.getUserByEmailInsensitive(email);
+      if (existing) {
+        const updated = await storage.updateUser(existing.id, {
+          otpVerified: true,
+          emailVerified: true,
+          ...(language && language !== existing.language ? { language } : {}),
+        } as any);
+        return res.json({ mode: "signed_in", isNewUser: false, ...(await sessionFor(updated, generateToken, language)) });
+      }
+
+      // A new address: create the account. Step ② then asks for their phone.
+      let created: User;
+      try {
+        created = await storage.createUser({
+          username: email.split("@")[0].replace(/[^a-z0-9]/g, "").slice(0, 20) + "_" + crypto.randomBytes(3).toString("hex"),
+          email,
+          password: await bcrypt.hash(crypto.randomBytes(32).toString("hex"), 10),
+          name: "",
+          isAdmin: false,
+          emailVerified: true,
+          otpVerified: true,
+          language: language || "ar",
+        } as any);
+      } catch (err: any) {
+        // Two verifies for the same address at once: the other one won; sign in to it.
+        if (err?.code === "23505") {
+          const winner = await storage.getUserByEmailInsensitive(email);
+          if (winner) return res.json({ mode: "signed_in", isNewUser: false, ...(await sessionFor(winner, generateToken, language)) });
+        }
+        throw err;
+      }
+      await attributeSignup(created.id, req.body?.attribution, "email");
+      res.json({ mode: "signed_up", isNewUser: true, ...(await sessionFor(created, generateToken, language)) });
+    } catch (err) {
+      if (err instanceof PhoneOtpError) return sendOtpError(res, err);
+      console.error("[email-door] verify failed:", err);
+      res.status(500).json({ code: "VERIFY_FAILED", message: "Could not check the code. Try again." });
+    }
+  });
+
   // ------------------------------------------------------------ journey state
   app.get("/api/onboarding/state", authenticateToken, async (req: AuthRequest, res) => {
     const user = await storage.getUser(req.auth!.userId);
@@ -411,35 +566,9 @@ export function registerSignupJourneyRoutes(app: Express, { authenticateToken, g
       };
       const language = lang(req.body?.language);
 
-      // The address already has an account (an older email-and-password one,
-      // or Google): they just proved they own it, so the number moves there
-      // and they continue as that account. The phone-only account stays
-      // behind empty, with no number and no company.
-      const owner = await storage.getUserByEmailInsensitive(pending);
-      if (owner && owner.id !== user.id) {
-        const phone = user.loginPhone;
-        const merged = await db.transaction(async (tx) => {
-          await tx.update(users).set({ ...cleared, loginPhone: null, phoneVerified: false, onboardingDraft: restDraft } as any).where(eq(users.id, user.id));
-          const [o] = await tx.update(users).set({
-            ...(phone ? { loginPhone: phone, phoneVerified: true } : {}),
-            ...(owner.phoneNumber || !phone ? {} : { phoneNumber: formatSaudiMobile(phone) }),
-            emailVerified: true,
-            otpVerified: true,
-            // What they already chose in the journey carries over to the account.
-            onboardingDraft: { ...draftOf(owner), ...restDraft },
-          } as any).where(eq(users.id, owner.id)).returning();
-          return o;
-        });
-        return res.json({ mode: "merged", ...(await sessionFor(merged, generateToken, language)) });
-      }
-
-      const updated = await storage.updateUser(user.id, {
-        ...cleared,
-        email: pending,
-        emailVerified: true,
-        onboardingDraft: restDraft,
-      } as any);
-      res.json({ mode: "verified", user: publicUser(updated, language) });
+      const linked = await attachVerifiedEmail(user, pending, restDraft, cleared);
+      if (linked.mode === "merged") return res.json({ mode: "merged", ...(await sessionFor(linked.user, generateToken, language)) });
+      res.json({ mode: "verified", user: publicUser(linked.user, language) });
     } catch (err: any) {
       if (err?.code === "23505") return res.status(409).json({ code: "EMAIL_TAKEN", message: "This email was just used by another account." });
       console.error("[onboarding] email verify failed:", err);

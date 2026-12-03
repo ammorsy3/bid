@@ -54,6 +54,7 @@ export const TIERS: Tier[] = [
       "/api/auth/verify-otp",
       "/api/auth/change-email",
       "/api/auth/phone/",
+      "/api/auth/email/",
       "/api/onboarding/email/",
     ),
     by: "ip",

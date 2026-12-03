@@ -17,6 +17,7 @@ const BUYER_ONLY_ROUTES = ["/rfps", "/vendors"];
 // redirect. This also blocks skipping the step via a direct /dashboard URL.
 export default function DashboardGuard() {
   const activeCompany = useAuthStore((s) => s.activeCompany);
+  const user = useAuthStore((s) => s.user);
   const [location, setLocation] = useLocation();
   const { toast } = useToast();
   const { t } = useI18n();
@@ -25,7 +26,15 @@ export default function DashboardGuard() {
   const needsProfileSetup = isIndividual && (activeCompany as any)?.onboardingState !== "completed";
   const isBuyerOnlyRoute = isIndividual && BUYER_ONLY_ROUTES.includes(location);
 
-  const redirectTo = needsProfileSetup
+  // Every account signs in with a verified mobile number now. An older one
+  // without it adds it first (the journey's "add your mobile number" page).
+  // Strictly false: a user saved before this field existed is undefined until
+  // /api/auth/me refreshes it.
+  const needsPhone = user?.phoneVerified === false;
+
+  const redirectTo = needsPhone
+    ? "/onboarding"
+    : needsProfileSetup
     ? "/onboarding/individual-profile"
     : isBuyerOnlyRoute
       ? "/dashboard"
@@ -33,7 +42,7 @@ export default function DashboardGuard() {
 
   useEffect(() => {
     if (!redirectTo) return;
-    if (isBuyerOnlyRoute && !needsProfileSetup) {
+    if (isBuyerOnlyRoute && !needsProfileSetup && !needsPhone) {
       toast({
         title: t("dashboard.individualRestrictedTitle"),
         description: t("dashboard.individualRestrictedDesc"),

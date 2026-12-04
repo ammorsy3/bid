@@ -17,7 +17,7 @@ Outcome: open the marketplace beyond companies, advertise "freelancers and teams
 This reuses, with zero rewrites:
 
 - `userCompanies` (many-to-many users↔workspaces with roles `owner/admin/member/viewer`) — `shared/schema.ts:202-217`
-- Team invitation flow (Postmark + token + 7-day expiry, EN/AR templates) — `server/routes.ts:1957-2151`, `server/email.ts:1221-1273`
+- Team invitation flow (email + token + 7-day expiry, EN/AR templates) — `server/routes.ts:1957-2151`, `server/email.ts:1221-1273`
 - Member management UI — `client/src/pages/Settings.tsx`
 - Public profile link (`companyProfiles.tractionSlug`) — already powers the "Profile Link" concept
 - Profile editor / portfolio / certifications / `companyProfiles` JSON — `client/src/pages/CompanyProfileEditor.tsx`

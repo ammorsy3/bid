@@ -841,7 +841,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         otpLockedUntil: null as any,
       });
 
-      // Send via Postmark auth stream
+      // Send on the auth stream (sign-up codes)
       await sendVerificationOTP({
         email: user.email,
         otp,
@@ -3602,7 +3602,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           console.error('[Invite] Failed to email invited vendor:', err);
         }
 
-        // Postmark failures come back as a `failed` entry, not a thrown error,
+        // Send failures come back as a `failed` entry, not a thrown error,
         // so checking only for exceptions would report every undelivered
         // invitation as sent.
         if (delivery.sent.length === 0) {

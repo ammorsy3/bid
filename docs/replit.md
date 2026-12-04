@@ -87,13 +87,13 @@ Comprehensive administrative control panel with operational capabilities:
 - **Audit Logging**: Complete audit trail with before/after snapshots
 - **Event-First Analytics**: Real-time metric calculations from database aggregations
 
-### Email Notifications (Postmark)
-Transactional email notifications via the Postmark API.
-- **Service module**: `server/email.ts` — wraps Postmark HTTP API with `sendNewOfferNotification()`
-- **Trigger**: When a vendor submits an offer (`POST /api/tenders/:id/offers`), all owner/admin members of the tender's company receive an email notification
-- **Email content**: Tender title, vendor company name, submission timestamp, CTA link to tender details
-- **Config**: `POSTMARK_API_TOKEN` env secret, from address `info@bidapp.sa`, message stream `system`
-- **Behavior**: Fire-and-forget (async, does not block response), failures logged but do not affect submission flow
+### Email Notifications (Resend)
+Transactional email via the Resend API.
+- **Sending**: `server/lib/email-transport.ts` — `sendAuthEmail()` (sign-up codes, password resets) and `sendEmail()` (everything else). Templates live in `server/email.ts`.
+- **Senders**: auth emails from `no-reply@auth.bidapp.sa`, notifications from `info@mail.bidapp.sa`; reply-to is always `info@bidapp.sa`. Each email carries a `stream` tag (`auth` / `notification`) for filtering in Resend.
+- **Config**: `RESEND_API_KEY`. Without it, emails are skipped and logged.
+- **Rate limit**: Resend allows 10 requests/second per team. Notifications are paced at 8/second; rate-limit and server errors are retried up to 3 times with the same idempotency key.
+- **Behavior**: Mostly fire-and-forget (async, does not block response); failures logged but do not affect the triggering action.
 
 ### Error Logging System
 Centralized error logging captures both client-side and server-side errors into the `error_logs` database table.

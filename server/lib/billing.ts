@@ -854,7 +854,7 @@ export async function runCheckoutFollowups(
     if (ok) {
       sent++;
     } else {
-      // Not sent (e.g. no Postmark token): release the claim so a later run can try.
+      // Not sent (e.g. no email provider configured): release the claim so a later run can try.
       await db
         .update(billingCheckouts)
         .set({ status: checkout.status, followupSentAt: null })

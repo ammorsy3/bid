@@ -8,7 +8,7 @@
  * token, the browser state is written to tests/e2e/.auth/user.json and every
  * other spec reuses it.
  *
- * This exists so the test suite never depends on Postmark: the specs assert
+ * This exists so the test suite never depends on a real email provider: the specs assert
  * application behaviour, not whether an email arrived. Re-run it whenever the
  * saved session expires (the app issues 7-day tokens).
  */

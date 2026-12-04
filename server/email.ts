@@ -1,108 +1,9 @@
-const POSTMARK_API_URL = "https://api.postmarkapp.com/email";
-const FROM_EMAIL = "info@bidapp.sa";
-const MESSAGE_STREAM = "outbound";
+import { sendAuthEmail, sendEmail, CONTACT_EMAIL } from "./lib/email-transport";
+
 const PRIVACY_POLICY_URL = "https://bidapp.sa/privacy";
 const HELP_CENTER_URL = "https://bidapp.sa/help";
 const COMPANY_LEGAL = "Bid International Ltd.";
 const BRAND_COLOR = "#E25E45";
-
-function getPostmarkToken(): string | null {
-  return process.env.POSTMARK_API_TOKEN || null;
-}
-
-function getPostmarkAuthToken(): string | null {
-  return process.env.POSTMARK_AUTH_TOKEN || process.env.POSTMARK_API_TOKEN || null;
-}
-
-async function sendAuthEmail(to: string, subject: string, htmlBody: string): Promise<boolean> {
-  const token = getPostmarkAuthToken();
-  if (!token) {
-    console.error("[Email] No Postmark token set — skipping auth email send. POSTMARK_AUTH_TOKEN:", !!process.env.POSTMARK_AUTH_TOKEN, "POSTMARK_API_TOKEN:", !!process.env.POSTMARK_API_TOKEN);
-    return false;
-  }
-
-  const payload = {
-    From: FROM_EMAIL,
-    To: to,
-    Subject: subject,
-    HtmlBody: htmlBody,
-    MessageStream: "auth",
-  };
-
-  try {
-    console.log(`[Email] Sending auth email to ${to}, subject: "${subject}", token: ${token.slice(0, 8)}...`);
-    const response = await fetch(POSTMARK_API_URL, {
-      method: "POST",
-      headers: {
-        "Accept": "application/json",
-        "Content-Type": "application/json",
-        "X-Postmark-Server-Token": token,
-      },
-      body: JSON.stringify(payload),
-    });
-
-    if (!response.ok) {
-      const errorBody = await response.text();
-      console.error(`[Email] Postmark auth returned ${response.status}: ${errorBody}`);
-      try {
-        const parsed = JSON.parse(errorBody);
-        if (parsed.ErrorCode === 406) {
-          throw new Error("This email address has been marked as inactive by our email provider. Please use a different email or contact support.");
-        }
-      } catch (e) {
-        if (e instanceof Error && e.message.includes("inactive")) throw e;
-      }
-      return false;
-    }
-
-    const result = await response.json();
-    console.log(`[Email] Auth email sent to ${to}: "${subject}" — MessageID: ${result.MessageID}`);
-    return true;
-  } catch (err) {
-    console.error("[Email] Failed to send auth email:", err);
-    return false;
-  }
-}
-
-async function sendEmail(to: string | string[], subject: string, htmlBody: string): Promise<boolean> {
-  const token = getPostmarkToken();
-  if (!token) {
-    console.warn("[Email] POSTMARK_API_TOKEN not set — skipping email send");
-    return false;
-  }
-
-  const recipients = Array.isArray(to) ? to.join(", ") : to;
-
-  try {
-    const response = await fetch(POSTMARK_API_URL, {
-      method: "POST",
-      headers: {
-        "Accept": "application/json",
-        "Content-Type": "application/json",
-        "X-Postmark-Server-Token": token,
-      },
-      body: JSON.stringify({
-        From: FROM_EMAIL,
-        To: recipients,
-        Subject: subject,
-        HtmlBody: htmlBody,
-        MessageStream: MESSAGE_STREAM,
-      }),
-    });
-
-    if (!response.ok) {
-      const errorBody = await response.text();
-      console.error(`[Email] Postmark returned ${response.status}: ${errorBody}`);
-      return false;
-    }
-
-    console.log(`[Email] Sent to ${recipients}: "${subject}"`);
-    return true;
-  } catch (err) {
-    console.error("[Email] Failed to send:", err);
-    return false;
-  }
-}
 
 // Links in emails always point at bidapp.sa. An explicit appBaseUrl (used by
 // preview environments) may override it, but there is no host-derived fallback:
@@ -298,7 +199,7 @@ function buildEmailHtml(params: EmailTemplateParams): string {
               <span style="color:#d4d4d8;margin:0 10px;">&#183;</span>
               <a href="${PRIVACY_POLICY_URL}" style="color:#71717a;font-size:12px;text-decoration:none;font-weight:500;">${footerPrivacy}</a>
               <span style="color:#d4d4d8;margin:0 10px;">&#183;</span>
-              <a href="mailto:${FROM_EMAIL}" style="color:#71717a;font-size:12px;text-decoration:none;font-weight:500;">${footerContact}</a>
+              <a href="mailto:${CONTACT_EMAIL}" style="color:#71717a;font-size:12px;text-decoration:none;font-weight:500;">${footerContact}</a>
             </td>
           </tr>
           <tr>
